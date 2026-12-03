@@ -5,8 +5,8 @@ NGS_SAMPLE_SHEET_HEADERS <- c(
   "Volume",
   "Description_Condition (optional)",
   "Concentration (optional)",
-  "index 2 (mandatory with final library)",
   "index1 (optional)",
+  "index 2 (mandatory with final library)",
   "ProjectNumber",
   "SampleIndex",
   "DataName"
@@ -18,8 +18,8 @@ NGS_SAMPLE_SHEET_FACILITY_COLUMNS <- c(
 )
 NGS_SAMPLE_SHEET_REQUIRED_COLUMNS <- c("SampleName", "SampleType", "Volume")
 NGS_SAMPLE_SHEET_INDEX_COLUMNS <- c(
-  "index 2 (mandatory with final library)",
-  "index1 (optional)"
+  "index1 (optional)",
+  "index 2 (mandatory with final library)"
 )
 NGS_SAMPLE_SHEET_USER_COLUMNS <- NGS_SAMPLE_SHEET_HEADERS[1:7]
 

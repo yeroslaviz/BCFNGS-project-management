@@ -28,7 +28,30 @@ test_that("the committed workbook matches the current template contract", {
     template_path
   )
   expect_identical(parsed$headers, NGS_SAMPLE_SHEET_HEADERS)
+  expect_identical(
+    parsed$headers[6:7],
+    c(
+      "index1 (optional)",
+      "index 2 (mandatory with final library)"
+    )
+  )
   expect_equal(nrow(parsed$data), 0L)
+
+  metadata <- suppressMessages(readxl::read_excel(
+    template_path,
+    sheet = "project_metadata",
+    col_names = FALSE,
+    col_types = "text",
+    .name_repair = "minimal"
+  ))
+  expect_identical(
+    ngs_cell_text(metadata[[6]][2:3]),
+    c("index1 (optional)", "i7")
+  )
+  expect_identical(
+    ngs_cell_text(metadata[[7]][2:3]),
+    c("index 2 (mandatory with final library)", "i5")
+  )
 
   example <- suppressMessages(readxl::read_excel(
     template_path,
@@ -78,6 +101,11 @@ test_that("facility-generated values must remain blank", {
 test_that("i5 is required for final-library samples", {
   rows <- sample_rows()
   rows$SampleType[[1]] <- "final_library"
+  checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
+  expect_false(checked$valid)
+  expect_match(paste(checked$errors, collapse = " "), "index 2 \\(i5\\)")
+
+  rows[["index1 (optional)"]][[1]] <- "TGCATGCA"
   checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
   expect_false(checked$valid)
   expect_match(paste(checked$errors, collapse = " "), "index 2 \\(i5\\)")
