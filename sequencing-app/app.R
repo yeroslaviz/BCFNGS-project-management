@@ -6142,6 +6142,63 @@ server <- function(input, output, session) {
     )
   }
 
+  send_sample_sheet_validation_runtime_alert <- function(
+    diagnostic_id,
+    upload_metadata,
+    expected_rows,
+    error_message
+  ) {
+    recipient <- Sys.getenv(
+      "NGS_UPLOAD_DIAGNOSTIC_EMAIL",
+      Sys.getenv("NGS_POOL_ALERT_EMAIL", "omicsdesk@biochem.mpg.de")
+    )
+    body <- paste(
+      "Sample-sheet validation stopped because of an unexpected server-side error.",
+      paste("Diagnostic ID:", diagnostic_id),
+      paste("Authenticated user:", ngs_scalar_text(user$username)),
+      paste("File name:", ngs_scalar_text(upload_metadata$file_name)),
+      paste("File size (bytes):", ngs_scalar_text(upload_metadata$file_size)),
+      paste("MIME type:", ngs_scalar_text(upload_metadata$mime_type)),
+      paste("Expected sample rows:", ngs_scalar_text(expected_rows)),
+      paste("Server error:", ngs_scalar_text(error_message)),
+      "No workbook content or attachment is included in this alert.",
+      sep = "\n"
+    )
+    tryCatch(
+      {
+        send_app_mail(
+          from = "ngs@biochem.mpg.de",
+          to = recipient,
+          encoding = "utf-8",
+          subject = paste0(
+            "Sample-sheet validation runtime failure (diagnostic ",
+            diagnostic_id,
+            ")"
+          ),
+          body = body,
+          smtp = list(
+            host.name = "msx.biochem.mpg.de",
+            port = 25,
+            ssl = FALSE,
+            tls = FALSE,
+            authenticate = FALSE
+          ),
+          send = TRUE
+        )
+        list(success = TRUE, message = "Validation runtime alert sent")
+      },
+      error = function(e) {
+        cat(
+          "SAMPLE SHEET VALIDATION RUNTIME ALERT ERROR:",
+          conditionMessage(e),
+          "\n",
+          file = stderr()
+        )
+        list(success = FALSE, error = conditionMessage(e))
+      }
+    )
+  }
+
   # Send admin-triggered cost-estimation email notification
   send_project_cost_notification_email <- function(
     project_data,
@@ -8030,13 +8087,13 @@ server <- function(input, output, session) {
       ),
       checkboxInput(
         "admin_sample_sheet_diagnostic_email_enabled",
-        "Email omicsdesk for upload transport failures",
+        "Email omicsdesk for upload or validation runtime failures",
         value = settings$email_enabled
       ),
       p(
         paste0(
           "Emails are not sent for wrong templates or invalid workbook data. ",
-          "Equivalent transport alerts are limited to one every 30 minutes."
+          "Equivalent transport or runtime alerts are limited to one every 30 minutes."
         )
       ),
       actionButton(
@@ -8204,6 +8261,131 @@ server <- function(input, output, session) {
     )
   }, ignoreInit = TRUE)
 
+  handle_sample_sheet_validation_runtime_error <- function(
+    error,
+    upload_metadata,
+    expected_rows
+  ) {
+    error_message <- conditionMessage(error)
+    event_key <- paste0(
+      "validation-runtime-",
+      digest::digest(
+        paste(
+          sample_sheet_session_id(),
+          upload_metadata$file_name,
+          upload_metadata$file_size,
+          expected_rows,
+          error_message,
+          sep = "|"
+        ),
+        algo = "sha256",
+        serialize = FALSE
+      )
+    )
+    recorded <- tryCatch(
+      record_sample_sheet_diagnostic(
+        event_type = "validation_runtime",
+        severity = "error",
+        message = error_message,
+        file_name = upload_metadata$file_name,
+        file_size = upload_metadata$file_size,
+        mime_type = upload_metadata$mime_type,
+        details = paste("Expected sample rows:", expected_rows),
+        event_key = event_key
+      ),
+      error = function(log_error) {
+        cat(
+          "SAMPLE SHEET VALIDATION RUNTIME LOG ERROR:",
+          conditionMessage(log_error),
+          "\n",
+          file = stderr()
+        )
+        NULL
+      }
+    )
+
+    diagnostic_id <- NA_integer_
+    if (
+      !is.null(recorded) &&
+        !is.null(recorded$id) &&
+        length(recorded$id) == 1L &&
+        is.finite(recorded$id)
+    ) {
+      diagnostic_id <- as.integer(recorded$id)
+    }
+
+    if (
+      !is.null(recorded) &&
+        isTRUE(recorded$enabled) &&
+        isTRUE(recorded$email_enabled) &&
+        is.finite(diagnostic_id)
+    ) {
+      tryCatch(
+        {
+          con <- get_db_connection()
+          on.exit(dbDisconnect(con), add = TRUE)
+          alert_due <- ngs_upload_diagnostic_alert_due(
+            con,
+            diagnostic_id,
+            "validation_runtime",
+            error_message,
+            window_minutes = 30L
+          )
+          if (alert_due) {
+            email_result <- send_sample_sheet_validation_runtime_alert(
+              diagnostic_id,
+              upload_metadata,
+              expected_rows,
+              error_message
+            )
+            if (isTRUE(email_result$success)) {
+              ngs_mark_upload_diagnostic_email(con, diagnostic_id, "sent")
+            } else {
+              ngs_mark_upload_diagnostic_email(
+                con,
+                diagnostic_id,
+                "failed",
+                email_result$error
+              )
+            }
+          } else {
+            ngs_mark_upload_diagnostic_email(
+              con,
+              diagnostic_id,
+              "rate_limited"
+            )
+          }
+        },
+        error = function(alert_error) {
+          cat(
+            "SAMPLE SHEET VALIDATION RUNTIME EMAIL ERROR:",
+            conditionMessage(alert_error),
+            "\n",
+            file = stderr()
+          )
+        }
+      )
+    }
+
+    reference_text <- if (is.finite(diagnostic_id)) {
+      paste0(" Diagnostic reference: ", diagnostic_id, ".")
+    } else {
+      ""
+    }
+    sample_sheet_validation_state(list(
+      valid = FALSE,
+      errors = paste0(
+        "The server could not validate the sample sheet. Please retry once. ",
+        "If the problem continues, contact omicsdesk.",
+        reference_text
+      ),
+      rows = 0L,
+      file_name = upload_metadata$file_name,
+      file_size = upload_metadata$file_size
+    ))
+    invisible(NULL)
+  }
+
   observe({
     upload <- input$sample_sheet_upload
     expected_rows <- input$num_samples
@@ -8211,56 +8393,74 @@ server <- function(input, output, session) {
       sample_sheet_validation_state(NULL)
       return()
     }
-    result <- ngs_validate_sample_sheet(
-      upload$datapath[[1]],
-      upload$name[[1]],
-      expected_rows
+
+    upload_metadata <- list(
+      file_name = ngs_scalar_text(upload$name),
+      file_size = if (length(upload$size) > 0) upload$size[[1]] else NA_real_,
+      mime_type = ngs_scalar_text(upload$type)
     )
-    sample_sheet_validation_state(list(
-      valid = isTRUE(result$valid),
-      errors = result$errors,
-      rows = nrow(result$data %||% data.frame()),
-      file_name = upload$name[[1]],
-      file_size = upload$size[[1]]
-    ))
-    if (!isTRUE(result$valid)) {
-      message_text <- paste(result$errors, collapse = " | ")
-      event_key <- paste0(
-        "validation-",
-        digest::digest(
-          paste(
-            sample_sheet_session_id(),
-            upload$name[[1]],
-            upload$size[[1]],
-            expected_rows,
-            message_text,
-            sep = "|"
-          ),
-          algo = "sha256",
-          serialize = FALSE
+
+    tryCatch(
+      {
+        result <- ngs_validate_sample_sheet(
+          upload$datapath[[1]],
+          upload$name[[1]],
+          expected_rows
         )
-      )
-      tryCatch(
-        record_sample_sheet_diagnostic(
-          event_type = "workbook_validation",
-          severity = "warning",
-          message = message_text,
-          file_name = upload$name[[1]],
-          file_size = upload$size[[1]],
-          mime_type = upload$type[[1]],
-          details = paste("Expected sample rows:", expected_rows),
-          event_key = event_key
-        ),
-        error = function(e) {
-          cat(
-            "SAMPLE SHEET VALIDATION LOG ERROR:",
-            conditionMessage(e),
-            "\n",
-            file = stderr()
+        sample_sheet_validation_state(list(
+          valid = isTRUE(result$valid),
+          errors = result$errors,
+          rows = ngs_sample_sheet_row_count(result$data),
+          file_name = upload_metadata$file_name,
+          file_size = upload_metadata$file_size
+        ))
+        if (!isTRUE(result$valid)) {
+          message_text <- paste(result$errors, collapse = " | ")
+          event_key <- paste0(
+            "validation-",
+            digest::digest(
+              paste(
+                sample_sheet_session_id(),
+                upload_metadata$file_name,
+                upload_metadata$file_size,
+                expected_rows,
+                message_text,
+                sep = "|"
+              ),
+              algo = "sha256",
+              serialize = FALSE
+            )
+          )
+          tryCatch(
+            record_sample_sheet_diagnostic(
+              event_type = "workbook_validation",
+              severity = "warning",
+              message = message_text,
+              file_name = upload_metadata$file_name,
+              file_size = upload_metadata$file_size,
+              mime_type = upload_metadata$mime_type,
+              details = paste("Expected sample rows:", expected_rows),
+              event_key = event_key
+            ),
+            error = function(e) {
+              cat(
+                "SAMPLE SHEET VALIDATION LOG ERROR:",
+                conditionMessage(e),
+                "\n",
+                file = stderr()
+              )
+            }
           )
         }
-      )
-    }
+      },
+      error = function(e) {
+        handle_sample_sheet_validation_runtime_error(
+          e,
+          upload_metadata,
+          expected_rows
+        )
+      }
+    )
   })
 
   output$sample_sheet_upload_status <- renderUI({

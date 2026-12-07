@@ -227,6 +227,14 @@ ngs_cell_text <- function(value) {
   trimws(value)
 }
 
+ngs_sample_sheet_row_count <- function(data) {
+  if (is.null(data)) return(0L)
+  if (!is.data.frame(data)) {
+    stop("Sample-sheet validation data must be a data frame.")
+  }
+  as.integer(nrow(data))
+}
+
 ngs_safe_path_part <- function(value, fallback = "unknown") {
   value <- ngs_scalar_text(value)
   value <- gsub("[^A-Za-z0-9._-]+", "_", value)

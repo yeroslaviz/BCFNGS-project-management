@@ -18,6 +18,16 @@ sample_rows <- function() {
   )
 }
 
+test_that("sample-sheet row counting handles absent and tabular data", {
+  expect_identical(ngs_sample_sheet_row_count(NULL), 0L)
+  expect_identical(ngs_sample_sheet_row_count(data.frame()), 0L)
+  expect_identical(ngs_sample_sheet_row_count(sample_rows()), 2L)
+  expect_error(
+    ngs_sample_sheet_row_count(list()),
+    "must be a data frame"
+  )
+})
+
 test_that("the committed workbook matches the current template contract", {
   template_path <- file.path(
     repo_prefix,
