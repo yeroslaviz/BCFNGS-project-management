@@ -491,6 +491,32 @@ ui <- fluidPage(
     line-height: 1.35;
     padding: 6px 8px;
   }
+  #shiny-modal .sample-sheet-diagnostics-modal {
+    width: 96vw;
+    max-width: 1680px;
+  }
+  #sample_sheet_diagnostics_table_wrapper {
+    width: 100%;
+    overflow-x: auto;
+  }
+  #sample_sheet_diagnostics_table.dataTable {
+    width: 100% !important;
+  }
+  #sample_sheet_diagnostics_table.dataTable th,
+  #sample_sheet_diagnostics_table.dataTable td {
+    padding: 4px 6px !important;
+    font-size: 12px;
+    line-height: 1.25;
+    vertical-align: top;
+  }
+  #sample_sheet_diagnostics_table.dataTable td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #sample_sheet_diagnostics_table.dataTable .ngs-diagnostics-nowrap {
+    white-space: nowrap !important;
+    overflow-wrap: normal;
+  }
   .status-application-received { background-color: #fff3cd !important; color: #333333 !important; }
   .status-under-review { background-color: #cce7ff !important; color: #333333 !important; }
   .status-approved { background-color: #d4edda !important; color: #333333 !important; }
@@ -8150,7 +8176,8 @@ server <- function(input, output, session) {
         file_name,
         file_size,
         message,
-        email_status
+        email_status,
+        email_error
       FROM sample_sheet_diagnostics
       ORDER BY id DESC
       LIMIT 100
@@ -8165,15 +8192,34 @@ server <- function(input, output, session) {
       "File",
       "Bytes",
       "Message",
-      "Email"
+      "Email",
+      "Email error"
     )
     datatable(
       diagnostics,
       rownames = FALSE,
+      class = "compact stripe hover",
       options = list(
         pageLength = 10,
         order = list(list(0, "desc")),
-        scrollX = TRUE
+        autoWidth = FALSE,
+        scrollX = TRUE,
+        columnDefs = list(
+          list(width = "42px", targets = 0),
+          list(width = "125px", targets = 1),
+          list(width = "140px", targets = 2),
+          list(width = "75px", targets = 3),
+          list(width = "100px", targets = 4),
+          list(width = "210px", targets = 5),
+          list(width = "75px", targets = 6),
+          list(width = "430px", targets = 7),
+          list(width = "85px", targets = 8),
+          list(width = "250px", targets = 9),
+          list(
+            className = "ngs-diagnostics-nowrap",
+            targets = c(0, 1, 2, 3, 4, 6, 8)
+          )
+        )
       )
     )
   })
@@ -8183,9 +8229,16 @@ server <- function(input, output, session) {
     sample_sheet_diagnostics_refresh(sample_sheet_diagnostics_refresh() + 1L)
     showModal(modalDialog(
       title = "Recent Sample-Sheet Diagnostics",
-      DTOutput("sample_sheet_diagnostics_table"),
+      tags$script(HTML(
+        "$('#shiny-modal .modal-dialog').addClass('sample-sheet-diagnostics-modal');"
+      )),
+      DTOutput(
+        "sample_sheet_diagnostics_table",
+        height = "auto",
+        fill = FALSE
+      ),
       footer = modalButton("Close"),
-      size = "l",
+      size = "xl",
       easyClose = TRUE
     ))
   })
