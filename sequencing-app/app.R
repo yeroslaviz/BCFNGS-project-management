@@ -517,6 +517,32 @@ ui <- fluidPage(
     white-space: nowrap !important;
     overflow-wrap: normal;
   }
+  #shiny-modal .cost-review-modal {
+    width: 96vw;
+    max-width: 1680px;
+  }
+  #cost_review_table_admin_wrapper {
+    width: 100%;
+    overflow-x: auto;
+  }
+  #cost_review_table_admin.dataTable {
+    width: 100% !important;
+  }
+  #cost_review_table_admin.dataTable th,
+  #cost_review_table_admin.dataTable td {
+    padding: 4px 6px !important;
+    font-size: 12px;
+    line-height: 1.25;
+    vertical-align: top;
+  }
+  #cost_review_table_admin.dataTable td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #cost_review_table_admin.dataTable .cost-review-nowrap {
+    white-space: nowrap !important;
+    overflow-wrap: normal;
+  }
   .status-application-received { background-color: #fff3cd !important; color: #333333 !important; }
   .status-under-review { background-color: #cce7ff !important; color: #333333 !important; }
   .status-approved { background-color: #d4edda !important; color: #333333 !important; }
@@ -9595,12 +9621,19 @@ server <- function(input, output, session) {
     cost_review_data(load_cost_review_projects())
     showModal(modalDialog(
       title = "Cost Review",
-      size = "l",
+      size = "xl",
       footer = modalButton("Close"),
+      tags$script(HTML(
+        "$('#shiny-modal .modal-dialog').addClass('cost-review-modal');"
+      )),
       p(
         "Locked totals are preserved. Marking a project reviewed records the note but does not recalculate its price."
       ),
-      DTOutput("cost_review_table_admin"),
+      DTOutput(
+        "cost_review_table_admin",
+        height = "auto",
+        fill = FALSE
+      ),
       textAreaInput(
         "cost_review_note",
         "Review note (optional)",
@@ -9636,7 +9669,25 @@ server <- function(input, output, session) {
     datatable(
       display,
       selection = "single",
-      options = list(pageLength = 10, scrollX = TRUE),
+      class = "compact stripe hover",
+      options = list(
+        pageLength = 10,
+        autoWidth = FALSE,
+        scrollX = TRUE,
+        columnDefs = list(
+          list(width = "80px", targets = 0),
+          list(width = "270px", targets = 1),
+          list(width = "120px", targets = 2),
+          list(width = "110px", targets = 3),
+          list(width = "95px", targets = 4),
+          list(width = "520px", targets = 5),
+          list(width = "150px", targets = 6),
+          list(
+            className = "cost-review-nowrap",
+            targets = c(0, 3, 4, 6)
+          )
+        )
+      ),
       rownames = FALSE,
       colnames = c(
         "Project ID",
