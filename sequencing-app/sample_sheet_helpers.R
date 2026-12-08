@@ -5,8 +5,8 @@ NGS_SAMPLE_SHEET_HEADERS <- c(
   "Volume",
   "Description_Condition (optional)",
   "Concentration (optional)",
-  "index1 (optional)",
-  "index 2 (mandatory with final library)",
+  "index1 (mandatory with final library)",
+  "index 2 (if dual indexed)",
   "ProjectNumber",
   "SampleIndex",
   "DataName"
@@ -18,9 +18,10 @@ NGS_SAMPLE_SHEET_FACILITY_COLUMNS <- c(
 )
 NGS_SAMPLE_SHEET_REQUIRED_COLUMNS <- c("SampleName", "SampleType", "Volume")
 NGS_SAMPLE_SHEET_INDEX_COLUMNS <- c(
-  "index1 (optional)",
-  "index 2 (mandatory with final library)"
+  "index1 (mandatory with final library)",
+  "index 2 (if dual indexed)"
 )
+NGS_SAMPLE_SHEET_SAMPLE_TYPES <- c("lysate", "dna", "rna", "final_library")
 NGS_SAMPLE_SHEET_USER_COLUMNS <- NGS_SAMPLE_SHEET_HEADERS[1:7]
 
 ngs_env_flag <- function(name, default = FALSE) {
@@ -396,19 +397,52 @@ ngs_validate_sample_sheet_data <- function(data, excel_rows, expected_rows) {
     "_",
     tolower(ngs_cell_text(data$SampleType))
   )
-  final_library_rows <- which(normalized_sample_type == "final_library")
-  missing_i5 <- final_library_rows[
-    !nzchar(ngs_cell_text(
-      data[["index 2 (mandatory with final library)"]][final_library_rows]
-    ))
-  ]
-  if (length(missing_i5) > 0) {
+  invalid_sample_type <- which(
+    nzchar(normalized_sample_type) &
+      !(normalized_sample_type %in% NGS_SAMPLE_SHEET_SAMPLE_TYPES)
+  )
+  if (length(invalid_sample_type) > 0) {
     errors <- c(
       errors,
       paste0(
-        "index 2 (i5) is required for final-library samples. Fill it in for Excel row",
-        if (length(missing_i5) == 1) " " else "s ",
-        paste(excel_rows[missing_i5], collapse = ", "),
+        "SampleType must be lysate, DNA, RNA, or final_library. Correct Excel row",
+        if (length(invalid_sample_type) == 1) " " else "s ",
+        paste(excel_rows[invalid_sample_type], collapse = ", "),
+        "."
+      )
+    )
+  }
+
+  final_library_rows <- which(normalized_sample_type == "final_library")
+  missing_i7 <- final_library_rows[
+    !nzchar(ngs_cell_text(
+      data[["index1 (mandatory with final library)"]][final_library_rows]
+    ))
+  ]
+  if (length(missing_i7) > 0) {
+    errors <- c(
+      errors,
+      paste0(
+        "index1 (i7) is required when SampleType is final_library. Fill it in for Excel row",
+        if (length(missing_i7) == 1) " " else "s ",
+        paste(excel_rows[missing_i7], collapse = ", "),
+        "."
+      )
+    )
+  }
+
+  i5_without_i7 <- which(
+    nzchar(ngs_cell_text(data[["index 2 (if dual indexed)"]])) &
+      !nzchar(ngs_cell_text(data[["index1 (mandatory with final library)"]])) &
+      normalized_sample_type != "final_library"
+  )
+  if (length(i5_without_i7) > 0) {
+    errors <- c(
+      errors,
+      paste0(
+        "index1 (i7) is required when index 2 (i5) is supplied for a dual-indexed library. Fill it in for Excel row",
+        if (length(i5_without_i7) == 1) " " else "s ",
+        paste(excel_rows[i5_without_i7], collapse = ", "),
         "."
       )
     )

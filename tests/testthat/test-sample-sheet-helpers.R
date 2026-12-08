@@ -9,8 +9,8 @@ sample_rows <- function() {
     Volume = c("20", "10"),
     `Description_Condition (optional)` = c("treated", ""),
     `Concentration (optional)` = c("0.7", ""),
-    `index 2 (mandatory with final library)` = c("", ""),
-    `index1 (optional)` = c("", ""),
+    `index1 (mandatory with final library)` = c("", ""),
+    `index 2 (if dual indexed)` = c("", ""),
     SampleIndex = c("", ""),
     DataName = c("", ""),
     check.names = FALSE,
@@ -41,8 +41,8 @@ test_that("the committed workbook matches the current template contract", {
   expect_identical(
     parsed$headers[6:7],
     c(
-      "index1 (optional)",
-      "index 2 (mandatory with final library)"
+      "index1 (mandatory with final library)",
+      "index 2 (if dual indexed)"
     )
   )
   expect_equal(nrow(parsed$data), 0L)
@@ -56,11 +56,11 @@ test_that("the committed workbook matches the current template contract", {
   ))
   expect_identical(
     ngs_cell_text(metadata[[6]][2:3]),
-    c("index1 (optional)", "i7")
+    c("index1 (mandatory with final library)", "i7")
   )
   expect_identical(
     ngs_cell_text(metadata[[7]][2:3]),
-    c("index 2 (mandatory with final library)", "i5")
+    c("index 2 (if dual indexed)", "i5")
   )
 
   example <- suppressMessages(readxl::read_excel(
@@ -70,8 +70,42 @@ test_that("the committed workbook matches the current template contract", {
     col_types = "text",
     .name_repair = "minimal"
   ))
+  expect_identical(
+    ngs_cell_text(unlist(example[2, seq_along(NGS_SAMPLE_SHEET_HEADERS)])),
+    NGS_SAMPLE_SHEET_HEADERS
+  )
   expect_identical(ngs_cell_text(example[[7]][4:7]), rep("", 4L))
   expect_identical(ngs_cell_text(example[[8]][4:7]), rep("", 4L))
+
+  xml_dir <- tempfile("ngs-template-xml-")
+  dir.create(xml_dir, recursive = TRUE)
+  on.exit(unlink(xml_dir, recursive = TRUE, force = TRUE), add = TRUE)
+  utils::unzip(
+    template_path,
+    files = c(
+      "xl/worksheets/sheet1.xml",
+      "xl/worksheets/sheet2.xml"
+    ),
+    exdir = xml_dir
+  )
+  example_xml <- ngs_read_binary_text(file.path(
+    xml_dir,
+    "xl",
+    "worksheets",
+    "sheet1.xml"
+  ))
+  metadata_xml <- ngs_read_binary_text(file.path(
+    xml_dir,
+    "xl",
+    "worksheets",
+    "sheet2.xml"
+  ))
+  expect_match(example_xml, "<sheetProtection\\b")
+  expect_match(example_xml, "TRIM\\(\\$B4\\)")
+  expect_match(metadata_xml, "TRIM\\(\\$B4\\)")
+  expect_match(metadata_xml, "sqref=\"F4:F1004\"")
+  expect_false(grepl("\\$A[0-9]+", example_xml))
+  expect_false(grepl("\\$A[0-9]+", metadata_xml))
 })
 
 test_that("valid user rows pass with optional fields empty", {
@@ -108,21 +142,46 @@ test_that("facility-generated values must remain blank", {
   expect_match(paste(checked$errors, collapse = " "), "DataName is reserved")
 })
 
-test_that("i5 is required for final-library samples", {
+test_that("i7 is required and i5 is optional for final-library samples", {
   rows <- sample_rows()
   rows$SampleType[[1]] <- "final_library"
   checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
   expect_false(checked$valid)
-  expect_match(paste(checked$errors, collapse = " "), "index 2 \\(i5\\)")
+  expect_match(paste(checked$errors, collapse = " "), "index1 \\(i7\\)")
 
-  rows[["index1 (optional)"]][[1]] <- "TGCATGCA"
+  rows[["index 2 (if dual indexed)"]][[1]] <- "TGCATGCA"
   checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
   expect_false(checked$valid)
-  expect_match(paste(checked$errors, collapse = " "), "index 2 \\(i5\\)")
+  expect_match(paste(checked$errors, collapse = " "), "index1 \\(i7\\)")
 
-  rows[["index 2 (mandatory with final library)"]][[1]] <- "ACGTACGT"
+  rows[["index1 (mandatory with final library)"]][[1]] <- "ACGTACGT"
   checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
   expect_true(checked$valid)
+})
+
+test_that("i5 identifies dual indexing and cannot be supplied without i7", {
+  rows <- sample_rows()
+  rows[["index 2 (if dual indexed)"]][[2]] <- "TGCATGCA"
+  checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
+  expect_false(checked$valid)
+  expect_match(
+    paste(checked$errors, collapse = " "),
+    "i5.*dual-indexed library"
+  )
+  expect_match(paste(checked$errors, collapse = " "), "Excel row 5")
+
+  rows[["index1 (mandatory with final library)"]][[2]] <- "ACGTACGT"
+  checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
+  expect_true(checked$valid)
+})
+
+test_that("SampleType is limited to the types listed in the template", {
+  rows <- sample_rows()
+  rows$SampleType[[2]] <- "protein"
+  checked <- ngs_validate_sample_sheet_data(rows, c(4L, 5L), 2L)
+  expect_false(checked$valid)
+  expect_match(paste(checked$errors, collapse = " "), "SampleType must be")
+  expect_match(paste(checked$errors, collapse = " "), "Excel row 5")
 })
 
 test_that("upload diagnostics are durable, deduplicated, and rate limited", {
